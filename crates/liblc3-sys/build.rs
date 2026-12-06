@@ -8,9 +8,9 @@
 //! re-defines `__ARM_NEON` after a `-U`, so the target feature goes, not the macro. The
 //! oracle is the same portable C on every target.
 //!
-//! On x86-64 a second copy, the speed baseline as distributions build it (meson's release
-//! build: `-O3 -ffast-math`, LTO, hidden visibility, baseline x86-64; liblc3's Makefile: the
-//! same flags), LTO-linked into one relocatable object (`-r -flto`), its public API renamed
+//! A second copy, the speed baseline as distributions build it (meson's release build: `-O3
+//! -ffast-math`, LTO, hidden visibility, the target's baseline: x86-64, or armv8-a with its
+//! NEON kernels on aarch64; liblc3's Makefile: the same flags), LTO-linked into one relocatable object (`-r -flto`), its public API renamed
 //! `lc3fast_*` and everything else made local (`objcopy`), so both copies link into one
 //! benchmark (`fast` in `lib.rs`).
 use std::path::PathBuf;
@@ -86,7 +86,10 @@ fn main() {
         );
     }
     b.compile("lc3");
-    if std::env::var("CARGO_CFG_TARGET_ARCH").as_deref() == Ok("x86_64") {
+    if matches!(
+        std::env::var("CARGO_CFG_TARGET_ARCH").as_deref(),
+        Ok("x86_64" | "aarch64")
+    ) {
         fast(&root);
     }
     println!("cargo::rustc-check-cfg=cfg(liblc3_fast)");
@@ -139,7 +142,14 @@ fn fast(root: &std::path::Path) {
         .args(["-flinker-output=nolto-rel", "-o"])
         .arg(&merged)
         .args(&objs);
-    let mut oc = Command::new(std::env::var("OBJCOPY").unwrap_or_else(|_| "objcopy".into()));
+    // a cross compiler's own objcopy (`aarch64-linux-gnu-gcc` → `aarch64-linux-gnu-objcopy`)
+    let objcopy = std::env::var("OBJCOPY").unwrap_or_else(|_| {
+        let gcc = cc.path().to_string_lossy();
+        gcc.strip_suffix("gcc")
+            .filter(|p| p.ends_with('-'))
+            .map_or_else(|| "objcopy".into(), |p| format!("{p}objcopy"))
+    });
+    let mut oc = Command::new(objcopy);
     for f in API {
         oc.arg(format!("--keep-global-symbol=lc3fast_{}", &f[4..]))
             .arg(format!("--redefine-sym={f}=lc3fast_{}", &f[4..]));

@@ -6,17 +6,23 @@
 # of the "all" line (BENCH=enc by default; BENCH_MODE=<mode>: only that mode, e.g. 122), then
 # `B/A` of the median Rust/C ratios (> 1: B faster; the C drifts with temperature, the ratio
 # doesn't). BENCH_MODE=each: every mode in one run, then that per mode.
-# AB=<ref> COUNT=1 (lc3): per mode, instructions and cycles of the Rust side (see below).
+# AB=<ref> COUNT=1 (lc3, sample-rate): per mode, instructions and cycles of the Rust side (see below).
 # AB=<ref> BENCH=kern: per kernel, min ns over 3 interleaved runs of each side, and B/A.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 # the first codec crate present (a product export has a subset)
-first_codec() { for c in amr-nb amr-wb lc3 vorbis-enc; do [ -d crates/$c ] && { echo $c; return; }; done; }
+# the codec crates present (crates/*/ but the -sys oracles), as test.sh and the justfile's CODECS
+codecs() { for c in crates/*/; do c=${c%/}; c=${c#crates/}; [[ $c == *-sys ]] || echo "$c"; done; }
+first_codec() { codecs | head -1; }
 crate=${CRATE:-$(first_codec)}  # CRATE=<codec>: another one present
+# A pinned core shared with other load (parallel agents on BENCH_CPU=2) times that load too.
+load=$(cut -d' ' -f1 /proc/loadavg 2>/dev/null || echo 0)
+awk -v l="$load" -v n="$(nproc)" 'BEGIN {exit !(l > n)}' \
+    && echo "bench: warning: load $load over $(nproc) cores: the numbers time the other load too" >&2
 # BENCH=all: every codec × side, its "all" line only: a sweep's before/after (run on each tree).
 if [ "${BENCH:-}" = all ]; then
     [ -z "${AB:-}" ] || { echo "bench: BENCH=all doesn't take AB= (run it on each tree)" >&2; exit 1; }
-    for c in amr-nb amr-wb lc3 vorbis-enc; do [ -d crates/$c ] || continue; for b in $([ $c = vorbis-enc ] || echo dec) enc; do
+    for c in $(codecs); do for b in $(case $c in vorbis-enc|sample-rate) ;; *) echo dec ;; esac) enc; do
         printf '%-6s %s %s\n' "$c" "$b" "$(env -u BENCH_MODE CRATE=$c BENCH=$b bash "$0" | grep '^all ' || echo failed)"
     done; done
     exit
@@ -40,8 +46,11 @@ ab=target/ab
 case "${RUSTFLAGS:-}" in *portable*)
     export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$PWD/target/portable}"; ab=target/ab-portable ;; esac
 build() { cargo bench -p "$crate" --bench codec --no-run 2>&1 | sed -n 's/.*Executable .*(\(.*\)).*/\1/p' | tail -1; }
-kern() { taskset -c "${BENCH_CPU:-2}" cargo test -q --release -p "$crate" --lib kernel_timing \
-    -- --ignored --nocapture 2>&1 | grep -E " ns$|error|panicked"; }
+# kernel_timing compares with the C oracle: `--cfg oracle` (as `just test`), else 0 tests run;
+# "running 0 tests" fails the run rather than print nothing
+kern() { RUSTFLAGS="${RUSTFLAGS:-} --cfg oracle" taskset -c "${BENCH_CPU:-2}" cargo test -q \
+    --release -p "$crate" --lib kernel_timing -- --ignored --nocapture 2>&1 |
+    grep -E " ns$|error|panicked|running 0 tests" | sed 's/running 0 tests/error: no kernel_timing test ran/'; }
 if [ -n "${AB:-}" ]; then
     # best of 3 reps per run: the A/B takes the median of 3 interleaved runs (15: ~50 min)
     export BENCH_REPS=${BENCH_REPS:-3}
@@ -89,15 +98,22 @@ if [ -n "${AB:-}" ]; then
         b=$(abs "$(build)" "$PWD")
     fi
     a=$(abs "$(cd "$src" && CARGO_TARGET_DIR="$OLDPWD/$ab" build)" "$PWD/$src")
-    # COUNT=1 (lc3; both trees with BENCH_IMPL): per mode (default the two points; BENCH_GRID=1:
+    # COUNT=1 (lc3, sample-rate: both trees with BENCH_IMPL): per mode (lc3: default the two points; BENCH_GRID=1:
     # the 20-mode grid; MODES="8k2.5 48k10": those), the Rust side's user instructions and cycles
     # (perf stat, P-core) minus the setup's (BENCH_IMPL=none), min of 3 interleaved runs, and B/A
     # (< 1: B cheaper). Load-proof; noise ±1-2%.
+    [ -f "$a" ] && [ -x "$a" ] && [ -f "$b" ] || { echo "bench: AB build failed (does ${B:+$B or }$AB have the codec bench? a git stash create snapshot leaves out untracked files: git add them)" >&2; exit 1; }
     if [ -n "${COUNT:-}" ]; then
         ev=instructions:u,cycles:u
         [ -d /sys/bus/event_source/devices/cpu_core ] && ev=cpu_core/instructions/u,cpu_core/cycles/u
+        # perf missing or blocked ("<not supported>"): fail rather than print 0.0 and -nan
+        command -v perf >/dev/null || { echo "bench: COUNT=1 needs perf (linux-tools)" >&2; exit 1; }
+        perf stat -x, -e "$ev" true 2>&1 >/dev/null | grep -qE '^[0-9]+,' || { echo "bench: perf \
+stat counts nothing (kernel.perf_event_paranoid=$(cat /proc/sys/kernel/perf_event_paranoid \
+2>/dev/null)); on the HOST: sudo sysctl -w kernel.perf_event_paranoid=2" >&2; exit 1; }
         grid=$(for d in 2.5 5 7.5 10; do for r in 8 16 24 32 48; do printf '%sk%s ' $r $d; done; done)
         modes=${MODES:-$([ -n "${BENCH_GRID:-}" ] && echo "$grid" || echo "16k7.5 48k10")}
+        [ "$crate" = sample-rate ] && modes=${MODES:-best1 best2 best4 best6 med1 med2 med4 med6 fast1 fast2 fast4 fast6 zoh1 zoh2 zoh4 zoh6 zoh8 lin1 lin2 lin4 lin6 lin8}
         export BENCH_GRID=1  # every mode name resolves (the two default points are in the grid)
         one() { BENCH_MODE=$2 BENCH_IMPL=$3 taskset -c "${BENCH_CPU:-2}" perf stat -x, -e "$ev" "$1" \
             2>&1 >/dev/null | awk -F, '{v[NR] = $1} END {print v[1], v[2]}'; }
@@ -111,7 +127,6 @@ if [ -n "${AB:-}" ]; then
                     printf "%-7s %8.1f %8.1f %6.3f | %8.1f %8.1f %6.3f\n", m, ia / 1e6, ib / 1e6, ib / ia, ca / 1e6, cb / 1e6, cb / ca}}'
         exit
     fi
-    [ -f "$a" ] && [ -x "$a" ] && [ -f "$b" ] || { echo "bench: AB build failed (does ${B:+$B or }$AB have the codec bench?)" >&2; exit 1; }
     if [ "${BENCH_MODE:-}" = each ]; then
         for r in 1 2 3; do for v in $(order $r); do
             exe=$a; [ $v = B ] && exe=$b

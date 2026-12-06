@@ -89,7 +89,7 @@ pub const STRICT: Api = Api {
 };
 
 /// The speed baseline: liblc3 as distributions build it (`-O3 -ffast-math`, LTO; `build.rs`),
-/// its output not the oracle's. `None` where it isn't built (not x86-64, or no GCC/binutils).
+/// its output not the oracle's. `None` where it isn't built (not x86-64 or aarch64, or no GCC/binutils).
 #[cfg(liblc3_fast)]
 pub const FAST: Option<Api> = Some(Api {
     encoder_size: fast::lc3fast_encoder_size,

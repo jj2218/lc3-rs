@@ -4,13 +4,17 @@ on:
   pull_request:
   push:
     branches: [main]
+  workflow_dispatch: # bench-arm64 only: `gh workflow run CI -R jj2218/lc3-rs`
 
 # check: what builds without the downloaded oracle and test items (guard, format, the library
 # on x86-64 and aarch64 and at its minimum Rust version, docs, the package and its tests from
 # the `.crate`). test: `just test`, against liblc3 on the ETSI items (both downloaded and
-# SHA-verified, cached by the scripts that pin them).
+# SHA-verified, cached by the scripts that pin them). bench-arm64, run by hand: Rust vs liblc3
+# (its NEON kernels, `-O3 -ffast-math`) and the strict build on GitHub's arm64 runner; a shared
+# VM, so the speed ratios count (same process, best of 15), not the µs; the job summary has them.
 jobs:
   check:
+    if: github.event_name != 'workflow_dispatch'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -24,6 +28,7 @@ jobs:
       - run: RUSTDOCFLAGS="-D warnings" cargo doc -p lc3 --no-deps --locked
       - run: bash scripts/package-test.sh lc3
   test:
+    if: github.event_name != 'workflow_dispatch'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -34,3 +39,24 @@ jobs:
           path: .cache
           key: downloads-${{ hashFiles('scripts/liblc3.sh', 'scripts/lc3plus.sh', 'scripts/fetch.sh') }}
       - run: just test
+  bench-arm64:
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup toolchain install
+      - uses: extractions/setup-just@v4
+      - uses: actions/cache@v4
+        with:
+          path: .cache
+          key: downloads-${{ hashFiles('scripts/liblc3.sh', 'scripts/lc3plus.sh', 'scripts/fetch.sh') }}
+      # 3 runs; the median speedup of the "all" rows (Rust vs c and vs strict; > 1: Rust faster)
+      - run: |
+          { echo '```'; lscpu | grep -E '^(Architecture|Model name|CPU\(s\))'
+            for r in 1 2 3; do CRATE=lc3 just bench; done | tee /dev/stderr | awk '
+              /^(de|en)coder/ {s = $1} $1 == "all" {c[s] = c[s] " " $4 + 0; t[s] = t[s] " " $6 + 0}
+              function med(l,  a, n, i, j, x) { n = split(l, a)
+                for (i = 2; i <= n; i++) { x = a[i] + 0; for (j = i - 1; j && a[j] + 0 > x; j--) a[j + 1] = a[j]; a[j + 1] = x }
+                return a[int((n + 1) / 2)] }
+              END { for (s in c) printf "%s all: %sx vs liblc3 (NEON), %sx vs strict (median of 3)\n", s, med(c[s]), med(t[s]) }'
+            echo '```'; } >> "$GITHUB_STEP_SUMMARY"
