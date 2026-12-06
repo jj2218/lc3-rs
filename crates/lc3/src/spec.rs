@@ -8,18 +8,19 @@ use crate::common::{DT_7M5, DT_10M, ne};
 use crate::fastmath::db_q16;
 use crate::tables::{LC3_SPECTRUM_BITS, LC3_SPECTRUM_LOOKUP, LC3_SPECTRUM_MODELS, SPEC_IQ_TABLE};
 
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 static SPECTRUM_LOWS: [[i16; 16]; 64] = crate::bits::model_lows(&LC3_SPECTRUM_MODELS);
 
-/// `lc3_get_symbol` of spectrum model `m` (by quotient on x86-64: [`Bits::get_symbol_q`]).
+/// `lc3_get_symbol` of spectrum model `m` (by quotient on x86-64 and aarch64:
+/// [`Bits::get_symbol_q`]).
 #[inline(always)]
 fn spectrum_symbol(bits: &mut Bits, m: u8) -> u32 {
-    #[cfg(target_arch = "x86_64")]
+    #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
     return bits.get_symbol_q(
         &LC3_SPECTRUM_MODELS[usize::from(m)],
         &SPECTRUM_LOWS[usize::from(m)],
     );
-    #[cfg(not(target_arch = "x86_64"))]
+    #[cfg(not(any(target_arch = "x86_64", target_arch = "aarch64")))]
     return bits.get_symbol(&LC3_SPECTRUM_MODELS[usize::from(m)]);
 }
 

@@ -5,7 +5,7 @@
 pub(crate) type AcModel = [[u16; 2]; 17];
 
 /// Each model's lows `[1..17]` as i16 (all ≤ 1024), for [`Bits::get_symbol_q`].
-#[cfg(any(target_arch = "x86_64", test))]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64", test))]
 pub(crate) const fn model_lows<const N: usize>(m: &[AcModel; N]) -> [[i16; 16]; N] {
     let mut o = [[0i16; 16]; N];
     let mut i = 0;
@@ -148,9 +148,10 @@ impl<'a> Bits<'a> {
     /// [`Bits::get_symbol`] by quotient: for integers (range > 0) `low ≥ range · L` ⇔
     /// `low / range ≥ L`, so the symbol is the number of `lows` (`model[1..17][0]`, increasing)
     /// at or below the quotient: one division and 16 lane compares instead of a serial chain of
-    /// multiply-compare-branch steps (decoder −5…8% cycles on x86-64; LLVM keeps it scalar on
-    /// aarch64, so used on x86-64 only). The same symbol, so the same state.
-    #[cfg(any(target_arch = "x86_64", test))]
+    /// multiply-compare-branch steps (decoder −5…8% cycles on x86-64; LLVM keeps the fold
+    /// scalar on aarch64, so there the compares are NEON, `simd::lanes_above`, unless
+    /// `--cfg portable`). The same symbol, so the same state.
+    #[cfg(any(target_arch = "x86_64", target_arch = "aarch64", test))]
     #[inline(always)]
     pub(crate) fn get_symbol_q(&mut self, model: &AcModel, lows: &[i16; 16]) -> u32 {
         let range = (self.range >> 10) & 0xffff;
@@ -160,11 +161,14 @@ impl<'a> Bits<'a> {
         }
         // < 1024 here (low < range << 10), so it fits the i16 lanes
         let q = (self.low / range) as i16;
+        #[cfg(all(target_arch = "aarch64", target_feature = "neon", not(portable)))]
+        let above = crate::simd::lanes_above(lows, q);
+        #[cfg(not(all(target_arch = "aarch64", target_feature = "neon", not(portable))))]
         let above = lows
             .iter()
             .enumerate()
-            .fold(1u32 << 16, |m, (i, &l)| m | (u32::from(l > q) << i));
-        let s = above.trailing_zeros() as usize;
+            .fold(0, |m, (i, &l)| m | (u32::from(l > q) << i));
+        let s = (above | 1 << 16).trailing_zeros() as usize;
         self.low -= range * u32::from(model[s][0]);
         self.range = range * u32::from(model[s][1]);
         if self.range < 0x10000 {

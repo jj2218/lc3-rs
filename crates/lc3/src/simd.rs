@@ -155,3 +155,21 @@ pub(crate) fn correlate4(x: &[i16], a: usize, b: usize, n: usize, y: &mut [i64])
         }
     }
 }
+
+/// The lanes of `lows` above `q` as a bit mask (bit i: `lows[i] > q`), with `vcgtq_s16` over
+/// both halves and a per-lane bit weight summed across (`addv`): integer compares, so the same
+/// mask as [`crate::bits::Bits::get_symbol_q`]'s portable fold.
+#[cfg(all(target_arch = "aarch64", target_feature = "neon", not(portable)))]
+#[inline(always)]
+pub(crate) fn lanes_above(lows: &[i16; 16], q: i16) -> u32 {
+    use core::arch::aarch64::*;
+    const W: [u16; 8] = [1, 2, 4, 8, 16, 32, 64, 128];
+    // the loads read lanes 0..8 and 8..16 of a 16-element array
+    // SAFETY: NEON is enabled (the `target_feature = "neon"` gate; aarch64 baseline).
+    unsafe {
+        let (w, q) = (vld1q_u16(W.as_ptr()), vdupq_n_s16(q));
+        let lo = vcgtq_s16(vld1q_s16(lows.as_ptr()), q);
+        let hi = vcgtq_s16(vld1q_s16(lows.as_ptr().add(8)), q);
+        u32::from(vaddvq_u16(vandq_u16(lo, w))) | u32::from(vaddvq_u16(vandq_u16(hi, w))) << 8
+    }
+}

@@ -42,8 +42,8 @@ Measured, with the recipe that reproduces each number, in
   crate's is silent.
 - **Faster than liblc3 as distributions build it on x86-64** (`-O3 -ffast-math`, LTO): 1.08–1.15× at
   16 and 48 kHz (medians of 3 runs), without AVX2. On aarch64 its NEON kernels are ahead
-  (this crate 0.72–0.88× there, on GitHub's arm64 runner; NEON forms of this crate's kernels are
-  next). Faster than liblc3's exact build at every measured operating point, x86-64 and aarch64
+  (this crate's encoder 0.89×, decoder 0.86× there, on GitHub's arm64 runner, with its own exact
+  NEON kernels; more of them are next). Faster than liblc3's exact build at every measured operating point, x86-64 and aarch64
   (1.19–1.38× there).
 - **Fuzzed against liblc3**: the decoder on random and corrupted frames, the encoder on random
   PCM, both formats.

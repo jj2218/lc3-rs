@@ -61,8 +61,8 @@ mostly the arithmetic decoder's symbol search (cycles −5…6%, `AB= COUNT=1`; 
 
 On aarch64 (GitHub's `ubuntu-24.04-arm` runner, a shared VM: the ratios count, not the µs;
 lc3-rs's `bench-arm64` job, medians of 3 runs, 2026-12-06), "distro" is liblc3 with its NEON
-kernels and FMA contraction, "exact" the oracle build (no NEON); the Rust side is portable
-code (its SSE2 kernels have no NEON form yet), so the distribution build is ahead there:
+kernels and FMA contraction, "exact" the oracle build (no NEON). The table is the Rust side
+before its NEON kernels (portable code):
 
 | side | operating point | Rust | distro | exact | vs distro | vs exact |
 |---|---|---:|---:|---:|---:|---:|
@@ -70,6 +70,11 @@ code (its SSE2 kernels have no NEON form yet), so the distribution build is ahea
 | decoder | 48 kHz, 10 ms, 96 kbit/s | 9.40 | 8.27 | 11.97 | 0.88× | 1.28× |
 | encoder | 16 kHz, 7.5 ms, 32 kbit/s | 7.32 | 5.29 | 9.13 | 0.72× | 1.25× |
 | encoder | 48 kHz, 10 ms, 96 kbit/s | 16.34 | 13.20 | 22.55 | 0.81× | 1.38× |
+
+With its NEON LTPF kernels (`dot16`, `dot_wrap`, a four-lag `correlate`; exact; same job,
+2026-12-06, Neoverse-N2, "all" medians of 3): encoder 0.89× vs distro (was 0.78×), 1.51× vs
+exact; decoder unchanged at 0.86×, 1.25×. The decoder's gap is its arithmetic decoder's symbol
+search, scalar on aarch64 (31% of its cycles, `just perf`): its NEON form is next.
 
 ## Defects found in the C (liblc3 1.1.3; each absent in the Rust port)
 Each: **the defect**: its effect. Found: how. Rust: how the port avoids it.
