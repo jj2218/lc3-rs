@@ -9,8 +9,8 @@
 # configuration's binaries one after another (277 + 260 + 27 s serially; the longest single
 # test, the reference encoder on the WB vectors, is serial by design). One line per binary run;
 # a failing run's whole log. The C-oracle tests (C_ONLY) run once per change of their inputs.
-# TARGET=aarch64 (`just test-aarch64`): one cross-built configuration (the portable code, as on
-# any non-x86 CPU; optimised, overflow checks and debug assertions on), every binary under
+# TARGET=aarch64 (`just test-aarch64`): one cross-built configuration (aarch64's own kernels,
+# NEON where a simd.rs has them, else the portable code; optimised, overflow checks and debug assertions on), every binary under
 # qemu-aarch64. Correctness only: qemu's timing means nothing. No doc tests, no C_ONLY tests.
 set -uo pipefail
 cd "$(dirname "$0")/.."

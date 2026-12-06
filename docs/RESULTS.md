@@ -59,6 +59,18 @@ the runs; 0.1.0 on 2026-11-19: 1.01×, 1.05×, 0.97×, 1.09×). The decoder's ga
 mostly the arithmetic decoder's symbol search (cycles −5…6%, `AB= COUNT=1`; slower at 8 kHz
 2.5 ms, +3%); the rest is the machine's day.
 
+On aarch64 (GitHub's `ubuntu-24.04-arm` runner, a shared VM: the ratios count, not the µs;
+lc3-rs's `bench-arm64` job, medians of 3 runs, 2026-12-06), "distro" is liblc3 with its NEON
+kernels and FMA contraction, "exact" the oracle build (no NEON); the Rust side is portable
+code (its SSE2 kernels have no NEON form yet), so the distribution build is ahead there:
+
+| side | operating point | Rust | distro | exact | vs distro | vs exact |
+|---|---|---:|---:|---:|---:|---:|
+| decoder | 16 kHz, 7.5 ms, 32 kbit/s | 3.09 | 2.48 | 3.67 | 0.80× | 1.19× |
+| decoder | 48 kHz, 10 ms, 96 kbit/s | 9.40 | 8.27 | 11.97 | 0.88× | 1.28× |
+| encoder | 16 kHz, 7.5 ms, 32 kbit/s | 7.32 | 5.29 | 9.13 | 0.72× | 1.25× |
+| encoder | 48 kHz, 10 ms, 96 kbit/s | 16.34 | 13.20 | 22.55 | 0.81× | 1.38× |
+
 ## Defects found in the C (liblc3 1.1.3; each absent in the Rust port)
 Each: **the defect**: its effect. Found: how. Rust: how the port avoids it.
 1. **Out-of-range float-to-int cast (UB) in the 16-bit output**: `lc3_decode`'s store converts
@@ -87,5 +99,5 @@ Each: **the defect**: its effect. Found: how. Rust: how the port avoids it.
    (`-O3 -ffast-math`) differs from its strict build from the first frame, and per CPU, so its
    output is not defined by its source. Found: the oracle spike (strict vs `-ffast-math`
    builds). Rust: the C's float operation order (no reassociation, no FMA contraction): the
-   strict build's output on x86-64 and aarch64, faster than the distribution build at the
-   measured points (1.08–1.15×, Speed above).
+   strict build's output on x86-64 and aarch64, faster than the distribution build on x86-64
+   at the measured points (1.08–1.15×); on aarch64 0.72–0.88× its NEON build (Speed above).

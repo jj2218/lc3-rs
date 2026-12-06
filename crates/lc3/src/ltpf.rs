@@ -93,15 +93,33 @@ impl LtpfAnalysis {
 
 /// Σ x[k]·h[k], wrapping i32 (the C's `int32_t` sum; wrapping sums are exact in any order).
 fn dot_wrap(x: &[i16], h: &[i16]) -> i32 {
-    #[cfg(all(target_arch = "x86_64", target_feature = "sse2", not(portable)))]
+    #[cfg(all(
+        any(
+            all(target_arch = "x86_64", target_feature = "sse2"),
+            all(target_arch = "aarch64", target_feature = "neon")
+        ),
+        not(portable)
+    ))]
     return crate::simd::dot_wrap(x, h);
-    #[cfg(not(all(target_arch = "x86_64", target_feature = "sse2", not(portable))))]
+    #[cfg(not(all(
+        any(
+            all(target_arch = "x86_64", target_feature = "sse2"),
+            all(target_arch = "aarch64", target_feature = "neon")
+        ),
+        not(portable)
+    )))]
     dot_wrap_portable(x, h)
 }
 
 /// `dot_wrap`'s contract (the C's loop).
 #[cfg_attr(
-    all(target_arch = "x86_64", target_feature = "sse2", not(portable)),
+    all(
+        any(
+            all(target_arch = "x86_64", target_feature = "sse2"),
+            all(target_arch = "aarch64", target_feature = "neon")
+        ),
+        not(portable)
+    ),
     allow(dead_code)
 )]
 pub(crate) fn dot_wrap_portable(x: &[i16], h: &[i16]) -> i32 {
@@ -128,7 +146,13 @@ fn resample_6k4(x: &[i16], b: usize, y: &mut [i16]) {
 /// summed apart in 32-bit lanes (< 2^16 per term: they fit i32 for n ≤ 2^11), the 64-bit
 /// total only at the end: lanes SSE2 has (no cheap 64-bit ones).
 fn dot(a: &[i16], b: &[i16], n: usize) -> f32 {
-    #[cfg(all(target_arch = "x86_64", target_feature = "sse2", not(portable)))]
+    #[cfg(all(
+        any(
+            all(target_arch = "x86_64", target_feature = "sse2"),
+            all(target_arch = "aarch64", target_feature = "neon")
+        ),
+        not(portable)
+    ))]
     if n.is_multiple_of(16) {
         return ((crate::simd::dot16(&a[..n], &b[..n]) + (1 << 5)) >> 6) as i32 as f32;
     }
@@ -159,7 +183,21 @@ fn dot_portable(a: &[i16], b: &[i16], n: usize) -> f32 {
 
 /// `correlate`: `y[k] = dot(x[a..], x[b - k..], n)`.
 fn correlate(x: &[i16], a: usize, b: usize, n: usize, y: &mut [f32]) {
-    for (k, yk) in y.iter_mut().enumerate() {
+    #[allow(unused_mut)]
+    let mut k0 = 0;
+    #[cfg(all(target_arch = "aarch64", target_feature = "neon", not(portable)))]
+    if n.is_multiple_of(16) {
+        // four lags per pass, 96 per call (`detect_pitch`: 98 in all), the rest below
+        k0 = y.len() - y.len() % 4;
+        for (c, yc) in y[..k0].chunks_mut(96).enumerate() {
+            let mut s = [0i64; 96];
+            crate::simd::correlate4(x, a, b - 96 * c, n, &mut s[..yc.len()]);
+            for (yk, &v) in yc.iter_mut().zip(&s) {
+                *yk = ((v + (1 << 5)) >> 6) as i32 as f32;
+            }
+        }
+    }
+    for (k, yk) in y.iter_mut().enumerate().skip(k0) {
         *yk = dot(&x[a..], &x[b - k..], n);
     }
 }
@@ -579,6 +617,32 @@ mod tests {
             let v = n as i64 * i64::from(x) * i64::from(y);
             assert_eq!(dot(&a, &b, n), ((v + 32) >> 6) as i32 as f32, "{x} {y}");
             assert_eq!(super::dot_wrap(&a, &b), v as i32, "{x} {y}");
+        }
+    }
+
+    /// `correlate` (four lags per pass on NEON) against `dot_portable` per lag, extremes
+    /// included, lag counts with and without a remainder of four.
+    #[test]
+    fn correlate_exact() {
+        let mut r = Rng::new(11);
+        for t in 0..400 {
+            let n = [16, 32, 48, 64, 96, 128, 50][t % 7];
+            let nr = [98, 17, 16, 9, 4, 3][t % 6];
+            let x: Vec<i16> = (0..n + nr + 8)
+                .map(|_| match (r.u64() % 4, t % 9 == 0) {
+                    (_, true) => i16::MIN,
+                    (0, _) => i16::MIN,
+                    (1, _) => i16::MAX,
+                    _ => r.u64() as i16,
+                })
+                .collect();
+            let (a, b) = (nr + 8, nr - 1);
+            let mut y = vec![0f32; nr];
+            super::correlate(&x, a, b, n, &mut y);
+            for (k, &yk) in y.iter().enumerate() {
+                let want = super::dot_portable(&x[a..], &x[b - k..], n);
+                assert_eq!(yk, want, "n {n} nr {nr} k {k}");
+            }
         }
     }
 }

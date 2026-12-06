@@ -40,9 +40,11 @@ Measured, with the recipe that reproduces each number, in
   the int range (a corrupt frame's) saturates, where liblc3's cast is undefined; and after ~5 s
   of continuous loss, liblc3's float output clicks (±1.0, an exponent underflow), where this
   crate's is silent.
-- **Faster than liblc3 as distributions build it** (`-O3 -ffast-math`, LTO): 1.08–1.15× at
-  16 and 48 kHz (medians of 3 runs), on x86-64 without AVX2; faster than liblc3's exact build at every measured
-  operating point (x86-64; aarch64 is tested for correctness only).
+- **Faster than liblc3 as distributions build it on x86-64** (`-O3 -ffast-math`, LTO): 1.08–1.15× at
+  16 and 48 kHz (medians of 3 runs), without AVX2. On aarch64 its NEON kernels are ahead
+  (this crate 0.72–0.88× there, on GitHub's arm64 runner; NEON forms of this crate's kernels are
+  next). Faster than liblc3's exact build at every measured operating point, x86-64 and aarch64
+  (1.19–1.38× there).
 - **Fuzzed against liblc3**: the decoder on random and corrupted frames, the encoder on random
   PCM, both formats.
 
